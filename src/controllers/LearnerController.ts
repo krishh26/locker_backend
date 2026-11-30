@@ -297,7 +297,9 @@ class LearnerController {
     public async getLearnerList(req: CustomRequest, res: Response): Promise<Response> {
         try {
             let { user_id, role, course_id, employer_ids, status, trainer_id } = req.query as any;
-            status = status?.split(", ") || [];
+            status = status
+                ? status.split(",").map((item: string) => item.trim())
+                : [];
             const learnerRepository = AppDataSource.getRepository(Learner);
             const userCourseRepository = AppDataSource.getRepository(UserCourse);
 
@@ -307,18 +309,21 @@ class LearnerController {
 
             let learnerIdsArray
             let usercourses
-            let qbUserCourse = userCourseRepository.createQueryBuilder("user_course")
-                .leftJoinAndSelect(`user_course.learner_id`, `learner_id`)
-                .leftJoinAndSelect(`user_course.trainer_id`, `trainer_id`)
-                .leftJoinAndSelect(`user_course.IQA_id`, `IQA_id`)
-                .leftJoinAndSelect(`user_course.LIQA_id`, `LIQA_id`)
-                .leftJoinAndSelect(`user_course.EQA_id`, `EQA_id`)
-                .leftJoinAndSelect(`user_course.employer_id`, `employer_id`)
-                .leftJoinAndSelect(`employer_id.employer`, `employer`)
+            
+            let qbUserCourse = userCourseRepository
+                .createQueryBuilder("user_course")
+                .leftJoin("user_course.learner_id", "learner_id")
+                .leftJoin("user_course.trainer_id", "trainer_id")
+                .leftJoin("user_course.IQA_id", "IQA_id")
+                .leftJoin("user_course.LIQA_id", "LIQA_id")
+                .leftJoin("user_course.EQA_id", "EQA_id")
+                .leftJoin("user_course.employer_id", "employer_id")
+                .leftJoin("employer_id.employer", "employer")
+                .select("DISTINCT learner_id.learner_id", "learner_id");
 
             const qb = learnerRepository.createQueryBuilder("learner")
                 // .leftJoinAndSelect('learner.user_id', "user_id")
-                .leftJoinAndSelect('learner.user_id', "user_id", 'user_id.deleted_at IS NOT NULL OR user_id.deleted_at IS NULL')
+                .leftJoinAndSelect('learner.user_id', 'user_id')
                 .leftJoinAndSelect('learner.employer_id', "employer")
                 .leftJoinAndSelect('learner.funding_band', "funding_band")
                 .leftJoinAndSelect('funding_band.course', "funding_course")
@@ -392,9 +397,9 @@ class LearnerController {
                 // Filter learners by trainer_id
                 usercourses = await qbUserCourse
                     .andWhere('user_course.trainer_id = :trainer_id', { trainer_id: parseInt(trainer_id) })
-                    .getMany();
+                    .getRawMany();
                 learnerIdsArray = usercourses
-                    .map(userCourse => userCourse?.learner_id?.learner_id)
+                    .map(item => item.learner_id)
                     .filter((id: any) => id != null);
             } else if (user_id && role) {
                 const obj: any = {
@@ -479,7 +484,58 @@ class LearnerController {
                 .orderBy("learner.learner_id", "ASC")
                 .getManyAndCount();
 
+            const pageLearnerIds = learner.map(
+                (item: any) => item.learner_id
+            );
+
+            const pageUserCourses = pageLearnerIds.length
+                ? await userCourseRepository
+                    .createQueryBuilder("user_course")
+                    .leftJoin("user_course.learner_id", "learner_id")
+                    .select([
+                        'learner_id.learner_id AS "learner_id"',
+                        'user_course.user_course_id AS "user_course_id"',
+                        'user_course.course_status AS "course_status"', // If error, change to 'user_course.status AS "course_status"'
+                        `user_course.course->>'course_id' AS "course_id"`,
+                        `user_course.course->>'course_code' AS "course_code"`,
+                        `user_course.course->>'course_name' AS "course_name"`,
+                    ])
+                    .where("learner_id.learner_id IN (:...ids)", {
+                        ids: pageLearnerIds,
+                    })
+                    .getRawMany()
+                : new Array();
+
+
+            const userCourseMap = new Map<number, any>();
+
+            for (const uc of pageUserCourses) {
+                const id = Number(uc.learner_id);
+                if (!id) continue;
+
+                let list = userCourseMap.get(id);
+                if (!list) {
+                    list = new Array();
+                    userCourseMap.set(id, list);
+                }
+
+                list.push({
+                    user_course_id: uc.user_course_id,
+                    course_status: uc.course_status,
+                    course_id: uc.course_id ? Number(uc.course_id) : null,
+                    course_code: uc.course_code,
+                    course_name: uc.course_name,
+                    // Keep nested `course` object too in case your Frontend reads `item.course.course_name`
+                    course: {
+                        course_id: uc.course_id ? Number(uc.course_id) : null,
+                        course_code: uc.course_code,
+                        course_name: uc.course_name,
+                    },
+                });
+            }
+
             let formattedLearners
+
             formattedLearners = learner.map((learner: any) => {
                 // Calculate weeks since last review
                 const calculateWeeksSinceLastReview = (reviewDate: Date | null): number | null => {
@@ -495,16 +551,19 @@ class LearnerController {
                     user_id: learner.user_id.user_id,
                     avatar: learner.user_id?.avatar?.url,
                     weeks_since_last_review: calculateWeeksSinceLastReview(learner.review_date),
-                    course: usercourses.filter(usercourse => {
-                        if (usercourse?.learner_id?.learner_id === learner?.learner_id) {
-                            return true;
-                        }
-                    })
+                    course: userCourseMap.get(learner.learner_id) || []
                 };
             })
-            for (let index in formattedLearners) {
-                formattedLearners[index].course = await getCourseData(formattedLearners[index]?.course, formattedLearners[index].user_id);
-            }
+
+            formattedLearners = await Promise.all(
+                formattedLearners.map(async (learner: any) => ({
+                    ...learner,
+                    course: await getCourseData(
+                        learner.course,
+                        learner.user_id
+                    )
+                }))
+            );
             // for (let index in formattedLearners) {
             //     formattedLearners[index].course = await getCourseData(formattedLearners[index]?.course, formattedLearners[index].user_id, formattedLearners[index]?.learner_id);
             // }
@@ -3726,7 +3785,7 @@ const computeOffTrackLearners = async (deps: {
             : userCourse.learner_id;
 
         const learner = learnerById.get(learnerId);
-        console.log(learner?.learner_id)
+
         if (!learner) continue;
 
         const userId = learner.user_id?.user_id;
@@ -3787,6 +3846,18 @@ const getCourseData = async (courses: any[], user_id: string) => {
         //     }
         // }
 
+        const mappingsByCourse = new Map<number, any[]>();
+
+        for (const mapping of filteredMappings) {
+            const courseId = mapping.course.course_id;
+
+            if (!mappingsByCourse.has(courseId)) {
+                mappingsByCourse.set(courseId, []);
+            }
+
+            mappingsByCourse.get(courseId)!.push(mapping);
+        }
+
         courses = courses?.map((userCourse: any) => {
             let partiallyCompleted = new Set();
             let fullyCompleted = new Set();
@@ -3799,8 +3870,8 @@ const getCourseData = async (courses: any[], user_id: string) => {
             //     userCourse.course.units = (userCourse.course.units || []).filter((u: any) => courseFilter.activeSet.has(String(u.id)) || courseFilter.activeSet.has(String(u.unit_ref)));
             // }
 
-            let courseMappings: any = filteredMappings.filter(mapping => mapping.course.course_id === userCourse.course.course_id);
-
+            let courseMappings: any =
+            mappingsByCourse.get(userCourse.course.course_id) || [];
             applyMappingsToUserCourse(userCourse, courseMappings);
 
             // Compute completion only for units that have mapping

@@ -886,6 +886,86 @@ class CourseController {
         }
     }
 
+    public async getCourseList(req: CustomRequest, res: Response): Promise<Response> {
+        try {
+            const courseRepository = AppDataSource.getRepository(Course);
+
+            const qb = courseRepository
+                .createQueryBuilder("course")
+                .select([
+                    "course.course_id",
+                    "course.course_code",
+                    "course.course_name",
+                ]);
+
+            // Scope filter
+            const scope = String(req.query.scope || '').toLowerCase();
+
+            if (scope === 'global') {
+                qb.andWhere('course.organisation_id IS NULL');
+            } else if (scope === 'organisation') {
+                qb.andWhere('course.organisation_id IS NOT NULL');
+            }
+
+            // Organisation access restriction
+            if (req.user) {
+                const scopeContext = getScopeContext(req);
+                const role = resolveUserRole(req.user);
+                const accessibleOrgIds = await getAccessibleOrganisationIds(
+                    req.user,
+                    scopeContext
+                );
+
+                if (!(role === UserRole.MasterAdmin && !scopeContext?.organisationId)) {
+                    if (!accessibleOrgIds || accessibleOrgIds.length === 0) {
+                        qb.andWhere('course.organisation_id IS NULL');
+                    } else {
+                        qb.andWhere(
+                            '(course.organisation_id IS NULL OR course.organisation_id IN (:...orgIds))',
+                            { orgIds: accessibleOrgIds }
+                        );
+                    }
+                }
+            }
+
+            // Optional filters
+            if (req.query.keyword) {
+                qb.andWhere('course.course_name ILIKE :keyword', {
+                    keyword: `%${req.query.keyword}%`,
+                });
+            }
+
+            if (req.query.status !== undefined) {
+                qb.andWhere('course.active = :status', {
+                    status: String(req.query.status).toLowerCase() === 'true',
+                });
+            }
+
+            if (req.query.core_type) {
+                qb.andWhere('course.course_core_type = :core_type', {
+                    core_type: req.query.core_type,
+                });
+            }
+
+            const courses = await qb
+                .orderBy('course.course_id', 'ASC')
+                .getMany();
+
+            return res.status(200).json({
+                message: 'Course list fetched successfully',
+                status: true,
+                data: courses,
+            });
+
+        } catch (error) {
+            return res.status(500).json({
+                message: 'Internal Server Error',
+                error: error.message,
+                status: false,
+            });
+        }
+    }
+    
     public async upsertCourseExclusion(req: CustomRequest, res: Response): Promise<Response> {
         try {
             const { organisation_id, course_id, is_excluded } = req.body;
