@@ -805,7 +805,10 @@ class CourseController {
             }
 
             if (req.query.keyword) {
-                qb.andWhere("(course.course_name ILIKE :keyword)", { keyword: `%${req.query.keyword}%` });
+                qb.andWhere(
+                    "(course.course_name ILIKE :keyword OR course.course_code ILIKE :keyword OR CAST(course.level AS TEXT) ILIKE :keyword)",
+                    { keyword: `%${req.query.keyword}%` }
+                );
             }
 
             if (req.query.status !== undefined) {
@@ -821,7 +824,8 @@ class CourseController {
             }
 
             const [courses, count] = await qb
-                .orderBy('course.course_id', 'ASC')
+                .orderBy('LOWER(course.course_name)', 'ASC')
+                .addOrderBy('course.course_id', 'ASC')
                 .skip(Number(req.pagination.skip))
                 .take(Number(req.pagination.limit))
                 .getManyAndCount();
