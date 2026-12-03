@@ -135,13 +135,11 @@ class LearnerController {
                 })
             );
 
-            const sendResult = await sendPasswordByEmail(user_name, email, password)
-            if (!sendResult) {
-                return res.status(500).json({
-                    message: "Failed to send the email",
-                    status: false,
-                });
-            }
+            // The learner is already saved. Sending the welcome email is slow and
+            // must not hold the response, otherwise the new learner looks missing.
+            void sendPasswordByEmail(user_name, email, password).catch((emailError) => {
+                console.error("Failed to send learner welcome email", emailError);
+            });
 
             return res.status(200).json({
                 message: "request successfull",
