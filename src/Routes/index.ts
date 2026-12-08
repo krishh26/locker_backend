@@ -56,6 +56,7 @@ import Payment from './PaymentRouter';
 import PaymentRoutes from './PaymentRouter';
 import ParterRoutes from './partner.routes';
 import ReportRoutes from './ReportRouter';
+import StudioDesignRoutes from './StudioDesignRouter';
 
 const fileController = new FileController;
 const Routes = express.Router();
@@ -112,6 +113,7 @@ Routes.use('/audit-logs', AuditLogRoutes)
 Routes.use('/payments', PaymentRoutes)
 Routes.use('/partner', ParterRoutes)
 Routes.use('/reports', ReportRoutes)
+Routes.use('/studio-design', StudioDesignRoutes)
 
 // API routes
 Routes.get("/file", fileController.getFile)

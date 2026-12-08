@@ -210,6 +210,15 @@ class UserController {
                 }
             }
 
+            // Admin users created from an organisation should see that organisation's learners.
+            const assignsAdmin = Array.isArray(roles) && (roles.includes(UserRole.Admin) || roles.includes(UserRole.OrganisationAdmin));
+            if (assignsAdmin && (!Array.isArray(req.body.organisation_ids) || req.body.organisation_ids.length === 0) && req.user) {
+                const creatorOrgIds = await getAccessibleOrganisationIds(req.user, getScopeContext(req));
+                if (creatorOrgIds && creatorOrgIds.length) {
+                    req.body.organisation_ids = [creatorOrgIds[0]];
+                }
+            }
+
             // Handle organisation_ids assignment (one organisation per user)
             if (Array.isArray(req.body.organisation_ids) && req.body.organisation_ids.length) {
                 if (req.body.organisation_ids.length > 1) {

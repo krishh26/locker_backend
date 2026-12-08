@@ -1,7 +1,8 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import mime from "mime-types";
 
-const s3Client = new S3Client({
+export const s3Client = new S3Client({
   region: process.env.AWS_REGION,
   credentials: {
     accessKeyId: process.env.AWS_ACCESS_KEY_ID,
@@ -100,4 +101,24 @@ export const deleteMultipleFromS3 = async (keys) => {
     console.error("Error deleting files:", error);
     throw error;
   }
+};
+
+export const uploadPrivateObject = async (buffer: Buffer, key: string, contentType: string) => {
+  await s3Client.send(new PutObjectCommand({
+    Bucket: process.env.AWS_BUCKET_NAME,
+    Key: key,
+    Body: buffer,
+    ContentType: contentType,
+  }));
+  return key;
+};
+
+export const presignDownload = async (key: string, filename: string) => {
+  const command = new GetObjectCommand({
+    Bucket: process.env.AWS_BUCKET_NAME,
+    Key: key,
+    ResponseContentDisposition: `attachment; filename="${filename.replace(/"/g, "")}"`,
+    ResponseContentType: "application/pdf",
+  });
+  return getSignedUrl(s3Client, command, { expiresIn: 120 });
 };

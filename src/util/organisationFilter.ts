@@ -161,7 +161,7 @@ export async function getAccessibleOrganisationIds(user: any, scopeContext?: Sco
         return [...new Set(orgIds)];
     }
 
-    if (role === UserRole.OrganisationAdmin) {
+    if (role === UserRole.OrganisationAdmin || role === UserRole.Admin) {
         // OrganisationAdmin: get their organisation_id from UserOrganisation (should be single org)
         const userOrganisationRepository = AppDataSource.getRepository(UserOrganisation);
         const userOrganisations = await userOrganisationRepository.find({
@@ -718,7 +718,7 @@ export async function applyLearnerScope(
     const scopeContext = options?.scopeContext;
     if (role === UserRole.MasterAdmin && !scopeContext?.organisationId) return;
 
-    if (role === UserRole.OrganisationAdmin || role === UserRole.AccountManager || role === UserRole.CentreAdmin || role === UserRole.Trainer) {
+    if (role === UserRole.OrganisationAdmin || role === UserRole.Admin || role === UserRole.AccountManager || role === UserRole.CentreAdmin || role === UserRole.Trainer) {
         await applyScope(qb, user, learnerAlias, { scopeContext });
         if (role === UserRole.Trainer) {
             qb.andWhere(
