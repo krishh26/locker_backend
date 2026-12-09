@@ -6,13 +6,36 @@ import { deleteFromS3, uploadToS3 } from '../util/aws';
 import { Course } from '../entity/Course.entity';
 import { UserCourse } from '../entity/UserCourse.entity';
 import { Learner } from '../entity/Learner.entity';
-import { applyLearnerScope, getScopeContext } from '../util/organisationFilter';
+import { applyLearnerScope, getScopeContext, resolveUserRole } from '../util/organisationFilter';
+import { UserRole } from '../util/constants';
+
+const STAFF_RESOURCE_ROLES = new Set<string>([
+    UserRole.Admin,
+    UserRole.MasterAdmin,
+    UserRole.OrganisationAdmin,
+    UserRole.CentreAdmin,
+    UserRole.Trainer,
+    UserRole.IQA,
+    UserRole.LIQA,
+    UserRole.EQA,
+    UserRole.AccountManager,
+    UserRole.PhoenixTeam,
+]);
+
+function canViewStaffResources(user: any): boolean {
+    const role = resolveUserRole(user);
+    return Boolean(role && STAFF_RESOURCE_ROLES.has(role));
+}
+
+function normalizeAccessLevel(value: unknown): 'all' | 'staff' {
+    return String(value || '').toLowerCase() === 'staff' ? 'staff' : 'all';
+}
 
 class ResourceController {
     public async createResource(req: CustomRequest, res: Response) {
         try {
-            const { name, description, size, hours, minute, job_type, resource_type, course_id } = req.body;
-            if (!course_id || !name || !description || !size || !hours || !minute || !job_type || !resource_type) {
+            const { name, description, size, hours, minute, job_type, resource_type, course_id, access_level } = req.body;
+            if (!course_id || !name || !description || !size || !job_type || !resource_type) {
                 return res.status(400).json({
                     message: 'All fields are required',
                     status: false,
@@ -27,7 +50,6 @@ class ResourceController {
 
             const resourceRepository = AppDataSource.getRepository(Resource);
             const courseRepository = AppDataSource.getRepository(Course);
-            const userCourseRepository = AppDataSource.getRepository(UserCourse);
 
             const courseQb = courseRepository.createQueryBuilder('course')
                 .innerJoin(UserCourse, 'uc', "uc.course ->> 'course_id' = CAST(course.course_id AS text)")
@@ -50,10 +72,11 @@ class ResourceController {
                 name,
                 description,
                 size,
-                hours,
-                minute,
+                hours: hours === undefined || hours === null || hours === '' ? 0 : Number(hours),
+                minute: minute === undefined || minute === null || minute === '' ? 0 : Number(minute),
                 job_type,
                 resource_type,
+                access_level: normalizeAccessLevel(access_level),
                 url
             })
 
@@ -96,6 +119,10 @@ class ResourceController {
 
             if (job_type) {
                 query.andWhere('resource.job_type = :job_type', { job_type });
+            }
+
+            if (req.user && !canViewStaffResources(req.user)) {
+                query.andWhere("(resource.access_level IS NULL OR resource.access_level = 'all')");
             }
 
             // DISTINCT on all columns fails for json columns (e.g. resource.url): Postgres has no = for type json.
@@ -143,6 +170,13 @@ class ResourceController {
                 });
             }
 
+            if (resource.access_level === 'staff' && req.user && !canViewStaffResources(req.user)) {
+                return res.status(403).json({
+                    message: 'You do not have access to this resource',
+                    status: false,
+                });
+            }
+
             return res.status(200).json({
                 message: 'Resource fetched successfully',
                 status: true,
@@ -160,8 +194,8 @@ class ResourceController {
     public async updateResource(req: CustomRequest, res: Response) {
         try {
             const resourceId = parseInt(req.params.id);
-            const { course_id, name, description, size, hours, minute, job_type, resource_type } = req.body;
-            if (!course_id && !name && !description && !size && !hours && !minute && !job_type && !resource_type && !req.file) {
+            const { course_id, name, description, size, hours, minute, job_type, resource_type, access_level } = req.body;
+            if (!course_id && !name && !description && !size && hours === undefined && minute === undefined && !job_type && !resource_type && access_level === undefined && !req.file) {
                 return res.status(400).json({
                     message: 'At least one field required',
                     status: false,
@@ -214,10 +248,17 @@ class ResourceController {
             resource.name = name || resource.name;
             resource.description = description || resource.description;
             resource.size = size || resource.size;
-            resource.hours = hours || resource.hours;
-            resource.minute = minute || resource.minute;
+            if (hours !== undefined && hours !== null && hours !== '') {
+                resource.hours = Number(hours);
+            }
+            if (minute !== undefined && minute !== null && minute !== '') {
+                resource.minute = Number(minute);
+            }
             resource.job_type = job_type || resource.job_type;
             resource.resource_type = resource_type || resource.resource_type;
+            if (access_level !== undefined) {
+                resource.access_level = normalizeAccessLevel(access_level);
+            }
 
             const updatedResource = await resourceRepository.save(resource);
 
@@ -292,6 +333,11 @@ class ResourceController {
             if (job_type) {
                 query.andWhere('resources.job_type = :job_type', { job_type });
             }
+
+            if (req.user && !canViewStaffResources(req.user)) {
+                query.andWhere("(resources.access_level IS NULL OR resources.access_level = 'all')");
+            }
+
             const course = await query.getOne();
             if (!course) {
                 return res.status(404).json({

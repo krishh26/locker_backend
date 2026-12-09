@@ -32,6 +32,10 @@ export class Resource {
     @Column({ type: 'varchar' })
     resource_type: string;
 
+    /** all = everyone on the course; staff = Trainer/Admin/IQA/EQA (not Learner/Employer) */
+    @Column({ type: 'varchar', default: 'all' })
+    access_level: string;
+
     @Column({ type: 'json' })
     url: object;
 
