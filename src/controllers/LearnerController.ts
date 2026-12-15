@@ -1025,20 +1025,45 @@ class LearnerController {
                 });
             }
 
-            if (req.body.employer_id) {
-                const employer = await employerRepository.findOne({ where: { employer_id: req.body.employer_id } });
-                if (!employer) {
-                    return res.status(404).json({
-                        message: 'Employer not found',
-                        status: false,
-                    });
+            // Normalize payload: empty strings → null so optional fields can be cleared
+            const body: Record<string, unknown> = { ...req.body };
+            for (const key of Object.keys(body)) {
+                if (body[key] === '') {
+                    body[key] = null;
                 }
-                existingLearner.employer_id = employer;
+            }
+            // Avoid overwriting relations / system fields via merge
+            delete body.user_id;
+            delete body.learner_id;
+            delete body.created_at;
+            delete body.updated_at;
+            delete body.deleted_at;
+            delete body.sessions;
+            delete body.funding_band;
+            delete body.custom_amount;
+            delete body.original_amount;
+
+            if (body.employer_id !== undefined) {
+                if (body.employer_id === null) {
+                    (existingLearner as any).employer_id = null;
+                } else {
+                    const employer = await employerRepository.findOne({
+                        where: { employer_id: Number(body.employer_id) },
+                    });
+                    if (!employer) {
+                        return res.status(404).json({
+                            message: 'Employer not found',
+                            status: false,
+                        });
+                    }
+                    existingLearner.employer_id = employer;
+                }
+                delete body.employer_id;
             }
 
-            if (req.body.email && (existingLearner.user_id.email !== req.body.email)) {
+            if (body.email && (existingLearner.user_id.email !== body.email)) {
                 const user = await userRepository.findOne({
-                    where: { email: req.body.email }
+                    where: { email: body.email as string }
                 });
 
                 if (user) {
@@ -1047,12 +1072,12 @@ class LearnerController {
                         status: false
                     })
                 } else {
-                    existingLearner.user_id.email = req.body.email;
+                    existingLearner.user_id.email = body.email as string;
                     await userRepository.save(existingLearner.user_id);
                 }
             }
 
-            learnerRepository.merge(existingLearner, req.body);
+            learnerRepository.merge(existingLearner, body);
             const updatedLearner = await learnerRepository.save(existingLearner);
 
             if (updatedLearner?.user_id?.user_id && updatedLearner.organisation_id != null) {

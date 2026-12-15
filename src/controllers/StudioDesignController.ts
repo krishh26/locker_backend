@@ -86,31 +86,43 @@ class StudioDesignController {
             const name = typeof req.body?.name === "string" && req.body.name.trim()
                 ? req.body.name.trim().slice(0, 200)
                 : "Untitled newsletter"
-            const blank = {
-                schemaVersion: 1,
-                id: `local-${Date.now()}`,
-                name,
-                pages: [
-                    {
-                        id: `page-${Date.now()}`,
-                        name: "Page 1",
-                        width: 794,
-                        height: 1123,
-                        background: "#ffffff",
-                        elements: [],
-                    },
-                ],
+
+            let document: Record<string, unknown>
+            if (req.body?.document !== undefined) {
+                const checked = validateStudioDocument(req.body.document)
+                if (isInvalid(checked)) {
+                    return res.status(400).json({ status: false, message: "Invalid document", errors: checked.errors })
+                }
+                document = await this.storeInlineImages({ ...checked.document, name })
+            } else {
+                const blank = {
+                    schemaVersion: 1,
+                    id: `local-${Date.now()}`,
+                    name,
+                    pages: [
+                        {
+                            id: `page-${Date.now()}`,
+                            name: "Page 1",
+                            width: 794,
+                            height: 1123,
+                            background: "#ffffff",
+                            elements: [],
+                        },
+                    ],
+                }
+                const checked = validateStudioDocument(blank)
+                if (isInvalid(checked)) {
+                    return res.status(400).json({ status: false, message: "Invalid document", errors: checked.errors })
+                }
+                document = checked.document
             }
-            const checked = validateStudioDocument(blank)
-            if (isInvalid(checked)) {
-                return res.status(400).json({ status: false, message: "Invalid document", errors: checked.errors })
-            }
+
             const saved = await this.designs().save(
                 this.designs().create({
                     name,
                     owner_id: ownerId,
                     schema_version: 1,
-                    document: checked.document,
+                    document,
                     revision: 1,
                 }),
             )

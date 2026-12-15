@@ -346,6 +346,12 @@ class EmployerController {
                     const plainPassword = generatePassword();
                     const hashedPassword = await bcryptpassword(plainPassword);
 
+                    // Empty strings are invalid for timestamp columns — treat as null
+                    const toNullableDate = (value: unknown) => {
+                        if (value === undefined || value === null || value === '') return null;
+                        return value;
+                    };
+
                     // Create employer
                     let employer = await employerRepository.save(
                         employerRepository.create({
@@ -369,9 +375,9 @@ class EmployerController {
                             key_contact_number,
                             business_description,
                             comments,
-                            assessment_date,
-                            assessment_renewal_date,
-                            insurance_renewal_date
+                            assessment_date: toNullableDate(assessment_date) as any,
+                            assessment_renewal_date: toNullableDate(assessment_renewal_date) as any,
+                            insurance_renewal_date: toNullableDate(insurance_renewal_date) as any,
                         })
                     );
 
