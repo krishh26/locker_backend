@@ -64,7 +64,19 @@ function validatePage(page: unknown, path: string, errors: SchemaError[]) {
     requireString(page.name, `${path}.name`, errors, 200)
     requireNumber(page.width, `${path}.width`, errors)
     requireNumber(page.height, `${path}.height`, errors)
-    requireString(page.background, `${path}.background`, errors, 40)
+    if (page.background !== undefined) requireString(page.background, `${path}.background`, errors, 40)
+    if (page.backgroundImage !== undefined && (typeof page.backgroundImage !== "string" || page.backgroundImage.length === 0 || page.backgroundImage.length > 7_000_000)) {
+        errors.push({ path: `${path}.backgroundImage`, message: "Expected an image URL string" })
+    }
+    if (page.backgroundFit !== undefined && page.backgroundFit !== "fill" && page.backgroundFit !== "contain" && page.backgroundFit !== "cover") {
+        errors.push({ path: `${path}.backgroundFit`, message: "Expected fill, contain, or cover" })
+    }
+    if (page.gradientFrom !== undefined && (typeof page.gradientFrom !== "string" || page.gradientFrom.length > 40)) {
+        errors.push({ path: `${path}.gradientFrom`, message: "Expected a colour string" })
+    }
+    if (page.gradientTo !== undefined && (typeof page.gradientTo !== "string" || page.gradientTo.length > 40)) {
+        errors.push({ path: `${path}.gradientTo`, message: "Expected a colour string" })
+    }
     if (!Array.isArray(page.elements) || page.elements.length > 200) {
         errors.push({ path: `${path}.elements`, message: "Elements must be an array of at most 200 items" })
         return
@@ -89,6 +101,9 @@ function validateElement(element: unknown, path: string, errors: SchemaError[]) 
         }
         requireNumber(element.fontSize, `${path}.fontSize`, errors)
         requireString(element.fontFamily, `${path}.fontFamily`, errors, 80)
+        if (typeof element.fontFamily === "string" && !/^[A-Za-z0-9][A-Za-z0-9 .'-]{0,78}$/.test(element.fontFamily)) {
+            errors.push({ path: `${path}.fontFamily`, message: "Unsupported font family" })
+        }
         if (!FONT_STYLES.has(String(element.fontStyle))) {
             errors.push({ path: `${path}.fontStyle`, message: "Unsupported font style" })
         }
@@ -100,7 +115,8 @@ function validateElement(element: unknown, path: string, errors: SchemaError[]) 
         }
     }
     if (element.type === "image") {
-        if (typeof element.src !== "string" || !isSafeImageSource(element.src)) {
+        const emptyFrame = element.isFrame === true && element.src === ""
+        if (typeof element.src !== "string" || (!emptyFrame && !isSafeImageSource(element.src))) {
             errors.push({ path: `${path}.src`, message: "Image source is not an allowed URL" })
         }
     }

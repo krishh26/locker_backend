@@ -1,23 +1,11 @@
 import { isSafeImageSource } from "./document-schema"
 
-const GOOGLE_FONTS = new Set([
-    "Inter",
-    "Roboto",
-    "Open Sans",
-    "Lato",
-    "Montserrat",
-    "Poppins",
-    "Nunito",
-    "Source Sans 3",
-    "Raleway",
-    "Work Sans",
-    "Oswald",
-    "Merriweather",
-    "Playfair Display",
-    "Libre Baskerville",
-    "Roboto Mono",
-])
-const FONTS = new Set(["Arial", "Georgia", "Times New Roman", "Verdana", "Courier New", ...GOOGLE_FONTS])
+const SYSTEM_FONTS = new Set(["Arial", "Georgia", "Times New Roman", "Verdana", "Courier New"])
+const SAFE_FONT_FAMILY = /^[A-Za-z0-9][A-Za-z0-9 .'-]{0,78}$/
+
+function pdfFontFamily(value: unknown): string {
+    return typeof value === "string" && SAFE_FONT_FAMILY.test(value) ? value : "Arial"
+}
 
 export type PdfPageSize = "A4 portrait" | "A4 landscape" | "A3 portrait" | "A3 landscape" | string
 
@@ -57,23 +45,55 @@ const num = (value: unknown, fallback = 0) =>
 
 type ElementRecord = Record<string, unknown>
 
+const LIST_MARKER = /^(?:[•●▪–\-*]|\d+[.)])\s+/
+
+function formatPdfText(element: ElementRecord) {
+    let text = String(element.text ?? "")
+    if (element.textCase === "uppercase") text = text.toUpperCase()
+    else if (element.textCase === "lowercase") text = text.toLowerCase()
+    else if (element.textCase === "title") {
+        text = text.replace(/\S+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    }
+    const listStyle = element.listStyle
+    if (listStyle !== "bullet" && listStyle !== "numbered" && listStyle !== "dash") return text
+    let numbered = 0
+    return text
+        .split("\n")
+        .map((line) => {
+            if (!line.trim()) return line
+            const content = line.replace(LIST_MARKER, "")
+            if (listStyle === "numbered") {
+                numbered += 1
+                return `${numbered}. ${content}`
+            }
+            if (listStyle === "dash") return `– ${content}`
+            return `• ${content}`
+        })
+        .join("\n")
+}
+
 export function renderStudioHtml(document: Record<string, unknown>, imageSources: Map<string, string> = new Map()): string {
     const pages = Array.isArray(document.pages) ? document.pages : []
-    const used = new Set<string>()
+    const used = new Map<string, boolean>()
     pages.forEach((page) => {
         if (!page || typeof page !== "object") return
         const elements = (page as Record<string, unknown>).elements
         if (!Array.isArray(elements)) return
         elements.forEach((element) => {
             if (!element || typeof element !== "object") return
-            const family = String((element as Record<string, unknown>).fontFamily ?? "")
-            if (GOOGLE_FONTS.has(family)) used.add(family)
+            const record = element as Record<string, unknown>
+            const family = pdfFontFamily(record.fontFamily)
+            if (SYSTEM_FONTS.has(family)) return
+            const italic = String(record.fontStyle ?? "").includes("italic")
+            used.set(family, Boolean(used.get(family) || italic))
         })
     })
     const fontHref =
         used.size === 0
             ? ""
-            : `https://fonts.googleapis.com/css2?${[...used].map((font) => `family=${font.replace(/ /g, "+")}:ital,wght@0,400;0,700;1,400;1,700`).join("&")}&display=swap`
+            : `https://fonts.googleapis.com/css2?${[...used.entries()].map(([font, italic]) => italic
+                ? `family=${font.replace(/ /g, "+")}:ital,wght@0,400;0,700;1,400;1,700`
+                : `family=${font.replace(/ /g, "+")}:wght@400;700`).join("&")}&display=swap`
     const rules: string[] = []
     const sheets: string[] = []
 
@@ -84,9 +104,12 @@ export function renderStudioHtml(document: Record<string, unknown>, imageSources
         const height = num(record.height, 1123)
         const name = `studio_page_${index}`
         rules.push(`@page ${name} { size: ${pageCssSize(width, height)}; margin: 0; }`)
+        const pageBackground = typeof record.background === "string" && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(record.background)
+            ? record.background
+            : "#ffffff"
         const gradient = typeof record.gradientFrom === "string" && typeof record.gradientTo === "string"
             ? `linear-gradient(160deg, ${color(record.gradientFrom)}, ${color(record.gradientTo)})`
-            : color(record.background)
+            : pageBackground
         rules.push(`.${name} { page: ${name}; width: ${pxToMm(width)}; height: ${pxToMm(height)}; background: ${gradient}; }`)
         const elements = Array.isArray(record.elements) ? record.elements : []
         const image = typeof record.backgroundImage === "string" ? imageSources.get(record.backgroundImage) : ""
@@ -116,7 +139,7 @@ ${fontHref ? `<link rel="stylesheet" href="${esc(fontHref)}" />` : ""}
   html, body { margin: 0; padding: 0; }
   .sheet { position: relative; overflow: hidden; break-after: page; }
   .item { position: absolute; box-sizing: border-box; }
-  .text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1; }
+  .text { white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; line-height: 1; }
   img { width: 100%; height: 100%; object-fit: fill; display: block; }
 </style>
 </head>
@@ -142,7 +165,7 @@ function renderElement(element: ElementRecord, layer: number, imageSources: Map<
     ].join(";")
 
     if (element.type === "text") {
-        const family = FONTS.has(String(element.fontFamily)) ? String(element.fontFamily) : "Arial"
+        const family = pdfFontFamily(element.fontFamily)
         const style = String(element.fontStyle ?? "normal")
         const weight = style.includes("bold") ? "700" : "400"
         const italic = style.includes("italic") ? "italic" : "normal"
@@ -157,23 +180,32 @@ function renderElement(element: ElementRecord, layer: number, imageSources: Map<
         const shadow = num(element.shadowBlur) > 0 ? `text-shadow:${num(element.shadowOffsetX)}px ${num(element.shadowOffsetY)}px ${num(element.shadowBlur)}px ${color(element.shadowColor)};` : ""
         const outline = num(element.strokeWidth) > 0 ? `-webkit-text-stroke:${num(element.strokeWidth)}px ${color(element.stroke)};` : ""
         const wrap = element.wrap === "none" ? "nowrap" : "pre-wrap"
-        return `<div class="item text" style="${box};display:flex;align-items:${vertical};background:${background};padding:${pad};border-radius:${radius};"><div style="width:100%;color:${color(element.fill)};font-family:'${esc(family)}',sans-serif;font-size:${num(element.fontSize, 16)}px;font-weight:${weight};font-style:${italic};text-decoration:${decoration};text-align:${align};line-height:${leading};letter-spacing:${tracking}px;white-space:${wrap};${shadow}${outline}">${esc(String(element.text ?? ""))}</div></div>`
+        const wrapMode = element.wrap === "none" ? "overflow-wrap:normal;word-break:keep-all;" : "overflow-wrap:break-word;word-break:normal;"
+        return `<div class="item text" style="${box};display:flex;align-items:${vertical};background:${background};padding:${pad};border-radius:${radius};"><div style="width:100%;color:${color(element.fill)};font-family:'${esc(family)}',sans-serif;font-size:${num(element.fontSize, 16)}px;font-weight:${weight};font-style:${italic};text-decoration:${decoration};text-align:${align};line-height:${leading};letter-spacing:${tracking}px;white-space:${wrap};${wrapMode}${shadow}${outline}">${esc(formatPdfText(element))}</div></div>`
     }
 
     if (element.type === "image") {
         const src = String(element.src ?? "")
+        const emptyFrame = element.isFrame === true && src === ""
         const safe = imageSources.get(src) ?? (isSafeImageSource(src) && src.startsWith("data:image/") ? src : "")
-        if (!safe.startsWith("data:image/") || safe.includes("svg")) return ""
-        const fit = element.fit === "contain" || element.fit === "cover" ? element.fit : "fill"
+        if (!emptyFrame && (!safe.startsWith("data:image/") || safe.includes("svg"))) return ""
+        const fit = element.fit === "contain" || element.fit === "cover" || element.isFrame ? (element.fit === "contain" || element.fit === "fill" ? element.fit : "cover") : "fill"
         const cropX = num(element.cropX)
         const cropY = num(element.cropY)
         const cropW = num(element.cropWidth, 1) || 1
         const cropH = num(element.cropHeight, 1) || 1
-        const radius = element.frame === "circle" ? "50%" : pxToMm(element.frame === "rounded" ? Math.max(num(element.cornerRadius), 16) : num(element.cornerRadius))
+        const radius = element.frame === "circle" || element.frame === "ellipse" ? "50%" : pxToMm(element.frame === "rounded" ? Math.max(num(element.cornerRadius), 16) : num(element.cornerRadius))
         const border = num(element.strokeWidth) > 0 ? `${pxToMm(num(element.strokeWidth))} solid ${color(element.stroke)}` : "0"
         const filter = `brightness(${(1 + num(element.brightness)).toFixed(2)}) contrast(${(1 + num(element.contrast)).toFixed(2)}) saturate(${(1 + num(element.saturation)).toFixed(2)})`
-        const flip = `scale(${element.flipX ? -1 : 1}, ${element.flipY ? -1 : 1})`
-        return `<div class="item" style="${box};overflow:hidden;border-radius:${radius};border:${border};filter:${filter};"><div style="position:absolute;left:${((-cropX / cropW) * 100).toFixed(2)}%;top:${((-cropY / cropH) * 100).toFixed(2)}%;width:${(100 / cropW).toFixed(2)}%;height:${(100 / cropH).toFixed(2)}%;background-image:url('${esc(safe)}');background-repeat:no-repeat;background-size:${fit === "contain" ? "contain" : fit === "cover" ? "cover" : "100% 100%"};background-position:center;transform:${flip};"></div></div>`
+        const scale = Math.max(1, num(element.imageScale, 1) || 1)
+        const offsetX = num(element.imageOffsetX)
+        const offsetY = num(element.imageOffsetY)
+        const flip = `scale(${element.flipX ? -1 : 1}, ${element.flipY ? -1 : 1}) translate(${offsetX}px, ${offsetY}px) scale(${scale})`
+        const clip = frameClipCss(typeof element.frame === "string" ? element.frame : undefined)
+        if (emptyFrame) {
+            return `<div class="item" style="${box};overflow:hidden;border-radius:${radius};border:${border};background:${color(element.fill || "#e2e8f0")};${clip}"></div>`
+        }
+        return `<div class="item" style="${box};overflow:hidden;border-radius:${radius};border:${border};filter:${filter};${clip}"><div style="position:absolute;left:${((-cropX / cropW) * 100).toFixed(2)}%;top:${((-cropY / cropH) * 100).toFixed(2)}%;width:${(100 / cropW).toFixed(2)}%;height:${(100 / cropH).toFixed(2)}%;background-image:url('${esc(safe)}');background-repeat:no-repeat;background-size:${fit === "contain" ? "contain" : fit === "cover" ? "cover" : "100% 100%"};background-position:center;transform:${flip};transform-origin:center;"></div></div>`
     }
 
     const fill = color(element.fill)
@@ -196,6 +228,14 @@ function renderElement(element: ElementRecord, layer: number, imageSources: Map<
     const radius = element.shape === "ellipse" ? "50%" : pxToMm(num(element.cornerRadius))
     const border = num(element.strokeWidth) > 0 ? `${pxToMm(num(element.strokeWidth))} solid ${color(element.stroke)}` : "0"
     return `<div class="item" style="${box};background:${color(element.fill)};border:${border};border-radius:${radius};"></div>`
+}
+
+function frameClipCss(shape?: string) {
+    if (shape === "circle" || shape === "ellipse") return "clip-path:ellipse(50% 50% at 50% 50%);"
+    if (shape === "triangle") return "clip-path:polygon(50% 0,100% 100%,0 100%);"
+    if (shape === "hexagon") return "clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);"
+    if (shape === "star") return "clip-path:polygon(50% 0%,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);"
+    return ""
 }
 
 function polygonClip(sides: number): string {

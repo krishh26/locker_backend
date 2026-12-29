@@ -14,6 +14,9 @@ const editors = [
 
 router.post("/", authorizeRoles(...editors), controller.create)
 router.get("/", authorizeRoles(...editors), controller.list)
+router.get("/fonts", authorizeRoles(...editors), controller.listFonts)
+router.get("/canva-import/capability", authorizeRoles(...editors), controller.canvaCapability)
+router.post("/canva-import/inspect", authorizeRoles(...editors), controller.canvaInspect)
 router.get("/:id/versions", authorizeRoles(...editors), controller.listVersions)
 router.post("/:id/restore", authorizeRoles(...editors), controller.restore)
 router.post("/:id/duplicate", authorizeRoles(...editors), controller.duplicate)

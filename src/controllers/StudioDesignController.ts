@@ -6,6 +6,8 @@ import { CustomRequest } from "../util/Interface/expressInterface"
 import { getAuthUserId } from "../util/getAuthUserId"
 import { uploadToS3 } from "../util/aws"
 import { canApplyRevision, isInvalid, validateStudioDocument } from "../studio/document-schema"
+import { canvaImportCapability, parseCanvaUrl } from "../studio/canva-url"
+import { listGoogleFonts } from "../studio/google-fonts"
 import { StudioExport, StudioExportStatus } from "../entity/StudioExport.entity"
 import { renderStudioPdf } from "../studio/render-pdf"
 import { presignDownload, uploadPrivateObject } from "../util/aws"
@@ -77,6 +79,47 @@ class StudioDesignController {
             }
         }
         return document
+    }
+
+    public listFonts = async (req: CustomRequest, res: Response) => {
+        const ownerId = this.ownerId(req, res)
+        if (ownerId == null) return
+        const q = typeof req.query.q === "string" ? req.query.q.slice(0, 80) : ""
+        const category = typeof req.query.category === "string" ? req.query.category.slice(0, 40) : ""
+        const subset = typeof req.query.subset === "string" ? req.query.subset.slice(0, 40) : ""
+        const data = await listGoogleFonts({ q, category, subset })
+        return res.json({ status: true, data })
+    }
+
+    public canvaCapability = async (req: CustomRequest, res: Response) => {
+        const ownerId = this.ownerId(req, res)
+        if (ownerId == null) return
+        return res.json({ status: true, data: canvaImportCapability() })
+    }
+
+    public canvaInspect = async (req: CustomRequest, res: Response) => {
+        const ownerId = this.ownerId(req, res)
+        if (ownerId == null) return
+        const parsed = parseCanvaUrl(req.body?.url)
+        if (parsed.ok === false) {
+            return res.status(400).json({ status: false, message: parsed.message })
+        }
+        const capability = canvaImportCapability()
+        return res.json({
+            status: true,
+            data: {
+                url: parsed.href,
+                kind: parsed.kind,
+                designId: parsed.designId,
+                shortlinkId: parsed.shortlinkId,
+                directAccess: false,
+                publicUrlGrantsAccess: false,
+                capability,
+                nextStep: "export-pptx",
+                message:
+                    "A public Canva URL does not grant access to the editable design. Export the design as PPTX from Canva, then upload that file. This link is kept so you do not need to start over.",
+            },
+        })
     }
 
     public create = async (req: CustomRequest, res: Response) => {
